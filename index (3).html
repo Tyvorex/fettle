@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fettle 1.0</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef0ff;--card:#fff;--ink:#17163b;--line:#c9ccf2;--go:#4b3cf0;--pop:#ffd43b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12112b;--card:#1c1b40;--ink:#eeeeff;--line:#383670;--go:#8b80ff;--pop:#ffd43b}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:500 16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:10px 16px;flex-wrap:wrap}
+h1{margin:0 auto 0 0;font-size:30px;font-weight:800;letter-spacing:-.02em}
+h1 span{font-size:14px;background:var(--pop);color:#17163b;border-radius:99px;padding:2px 10px;vertical-align:middle}
+button{font:inherit;cursor:pointer;border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:6px 14px}
+button.on,#send{background:var(--go);border-color:var(--go);color:#fff}
+button:disabled{opacity:.5;cursor:wait}
+main{flex:1;min-height:0;display:flex;gap:12px;padding:0 16px}
+#left{flex:1;display:flex;flex-direction:column;min-width:0}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px 0}
+.m{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border-radius:14px;padding:10px 14px;max-width:85%;align-self:flex-start}
+.u{align-self:flex-end;background:var(--go);color:#fff}
+#side{flex:1.4;display:none;flex-direction:column;gap:8px;min-width:0}
+.agent #side{display:flex}
+iframe{flex:1;width:100%;background:#fff;border:2px solid var(--line);border-radius:14px}
+form{display:flex;gap:8px;padding:10px 16px 4px}
+textarea{flex:1;font:inherit;resize:none;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);padding:10px}
+footer{font-size:12px;text-align:center;padding:4px}
+@media(max-width:700px){main{flex-direction:column}#side{flex:1.2}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Fettle <span>1.0</span></h1>
+  <button id="chat" class="on">Chat</button>
+  <button id="agent">Agent</button>
+  <button id="new">New</button>
+</header>
+<main>
+  <section id="left"><div id="log" aria-live="polite"></div></section>
+  <section id="side">
+    <iframe id="view" sandbox="allow-scripts" title="Your app"></iframe>
+    <div><button id="fix">Something’s wrong</button> <button id="save">Download app</button></div>
+  </section>
+</main>
+<form id="f">
+  <textarea id="q" rows="2" placeholder="Ask anything"></textarea>
+  <button id="send">Send</button>
+</form>
+<footer id="foot"></footer>
+<script src="https://js.puter.com/v2/"></script>
+<script>
+const MODEL = "gpt-5.4-nano";  // change this to use a stronger model
+const $ = id => document.getElementById(id);
+const PROMPTS = {
+  chat: "You are Fettle 1.0, a friendly, honest assistant.",
+  agent: "You are Fettle 1.0, an app and 2D game builder. Reply with one short sentence, then the COMPLETE app as a single self-contained HTML file in one ```html code block. No external files. Support mouse, keyboard and touch. When changing an app, return the whole file again."
+};
+let mode = "chat", code = "", busy = false;
+const history = { chat: [], agent: [] };
+$("foot").textContent = "Fettle 1.0, powered by " + MODEL + " through Puter. It can make mistakes.";
+
+function bubble(text, mine) {
+  const d = document.createElement("div");
+  d.className = "m" + (mine ? " u" : "");
+  d.textContent = text;
+  $("log").append(d);
+  $("log").scrollTop = $("log").scrollHeight;
+  return d;
+}
+function draw() {
+  $("log").textContent = "";
+  document.body.classList.toggle("agent", mode === "agent");
+  $("chat").classList.toggle("on", mode === "chat");
+  $("agent").classList.toggle("on", mode === "agent");
+  $("q").placeholder = mode === "chat" ? "Ask anything" : "Make me a snake game";
+  if (!history[mode].length) bubble(mode === "chat" ? "Hi, I’m Fettle. What’s up?" : "Tell me what app or game to make.");
+  history[mode].forEach(m => bubble(m.shown, m.role === "user"));
+}
+const hideCode = t => t.replace(/```html[\s\S]*?(```|$)/, "[app code]");
+
+async function ask(text) {
+  if (busy || !text.trim()) return;
+  busy = true; $("send").disabled = $("fix").disabled = true;
+  const m = mode, list = history[m];
+  list.push({ role: "user", content: text, shown: text });
+  draw();
+  const out = bubble("Thinking…");
+  let full = "";
+  try {
+    if (!window.puter) throw new Error("Puter didn’t load. Open this page from its online link, turn off ad blockers and reload");
+    if (!puter.auth.isSignedIn()) await puter.auth.signIn();
+    const messages = [{ role: "system", content: PROMPTS[m] },
+      ...list.slice(-8).map(({ role, content }) => ({ role, content }))];
+    const stream = await puter.ai.chat(messages, { model: MODEL, stream: true });
+    for await (const part of stream) {
+      if (part.type === "error") throw new Error(part.message);
+      full += part.text || "";
+      out.textContent = m === "agent" ? (hideCode(full) || "Building…") : full;
+      $("log").scrollTop = $("log").scrollHeight;
+    }
+    const found = m === "agent" && full.match(/```html\s*([\s\S]*?)```/);
+    if (found) $("view").srcdoc = code = found[1];
+    list.push({ role: "assistant", content: full, shown: m === "agent" ? hideCode(full) : full });
+  } catch (e) {
+    list.pop();
+    out.textContent = "That didn’t work: " + (e.message || e.error?.message || "sign-in or usage problem") + ". Try again.";
+    $("q").value = text;
+  }
+  busy = false; $("send").disabled = $("fix").disabled = false;
+}
+
+$("f").onsubmit = e => { e.preventDefault(); if (busy) return; const t = $("q").value; $("q").value = ""; ask(t); };
+$("q").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("f").requestSubmit(); } };
+$("chat").onclick = () => { if (!busy) { mode = "chat"; draw(); } };
+$("agent").onclick = () => { if (!busy) { mode = "agent"; draw(); } };
+$("new").onclick = () => { if (busy) return; history[mode] = []; if (mode === "agent") { code = ""; $("view").srcdoc = ""; } draw(); };
+$("fix").onclick = () => {
+  if (!code) return;
+  $("q").value = "Something is wrong: ";
+  $("q").focus();
+};
+$("save").onclick = () => {
+  if (!code) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([code], { type: "text/html" }));
+  a.download = "my-app.html";
+  a.click();
+};
+draw();
+</script>
+</body>
+</html>
